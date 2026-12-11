@@ -1,0 +1,100 @@
+--- a/src/hle/rt64_present_queue.cpp
++++ b/src/hle/rt64_present_queue.cpp
+@@ -123,6 +123,7 @@ namespace RT64 {
+         UserConfiguration::Filtering filtering;
+         uint32_t viOriginalRate;
+         uint32_t targetRate;
++        uint32_t swapChainRate;
+         {
+             std::scoped_lock<std::mutex> configurationLock(ext.sharedResources->configurationMutex);
+             resolutionScale = ext.sharedResources->resolutionScale;
+@@ -133,6 +134,7 @@ namespace RT64 {
+             filtering = ext.sharedResources->userConfig.filtering;
+             viOriginalRate = ext.sharedResources->viOriginalRate;
+             targetRate = ext.sharedResources->targetRate;
++            swapChainRate = ext.sharedResources->swapChainRate;
+         }
+ 
+         // Presents are paced to a lower rate while the GPU can't keep up (pace()).
+@@ -567,6 +569,15 @@ namespace RT64 {
+                 else {
+                     presentSlot = Timestamp();
+                 }
++#           else
++                // At the game's own rate, on a display at least half again as fast.
++                if ((targetRate == 0) && (viOriginalRate > 0) && ((swapChainRate * 2) >= (viOriginalRate * 3))) {
++                    PhaseTimer phaseTimer(this, PhaseSleep);
++                    waitForOriginalSlot(viOriginalRate);
++                }
++                else {
++                    presentSlot = Timestamp();
++                }
+ #           endif
+ 
+                 if (presentWaitEnabled) {
+@@ -599,6 +610,45 @@ namespace RT64 {
+ #   endif
+     }
+ 
++#if !defined(__EMSCRIPTEN__)
++    // At the game's own rate (Framerate Original) nothing else spaces the presents: each went out as soon as its frame
++    // was drawn, and the display showed it from its next refresh, so a frame drawn a few ms sooner or later than the one
++    // before could reach a refresh sooner or later too. Excitebike 64, 30 frames a second at 120 Hz and 4K, showed 27-155
++    // frames of a race's first 25 s for 5 refreshes, each beside one shown for 3, where each should get 4.
++    // So each present waits for its slot, a game frame after the last one's. The slots run behind the frames by a margin,
++    // and a frame drawn after its slot moves them to the margin after itself. A frame long before its slot does too: the
++    // one before was held up, or the game's rate isn't the one it reports. Once every frame of the last OriginalSlotWindow
++    // has waited longer than MaxSpare, the slots move earlier, so a slow frame's delay isn't kept.
++    void PresentQueue::waitForOriginalSlot(uint32_t originalRate) {
++        using namespace std::chrono_literals;
++        constexpr std::chrono::nanoseconds Margin = 2ms;
++        constexpr std::chrono::nanoseconds MaxSpare = 4ms;
++        constexpr uint32_t OriginalSlotWindow = 60;
++        const std::chrono::nanoseconds period(1'000'000'000 / originalRate);
++        const Timestamp drawn = Timer::current();
++        const std::chrono::nanoseconds spare = std::chrono::duration_cast<std::chrono::nanoseconds>((presentSlot + period) - drawn);
++        if ((presentSlot == Timestamp()) || (spare <= 0ns) || (spare > (period * 2 / 5))) {
++            presentSlot = drawn + Margin;
++            originalSlotCount = 0;
++        }
++        else {
++            presentSlot += period;
++            originalSlotSpare = (originalSlotCount == 0) ? spare : std::min(originalSlotSpare, spare);
++            originalSlotCount++;
++        }
++
++        Timer::preciseSleepUntil(presentSlot);
++
++        if (originalSlotCount >= OriginalSlotWindow) {
++            if (originalSlotSpare > MaxSpare) {
++                presentSlot -= std::chrono::duration_cast<Timestamp::duration>(originalSlotSpare - Margin);
++            }
++
++            originalSlotCount = 0;
++        }
++    }
++#endif
++
+     void PresentQueue::skipInterpolation() {
+         {
+             std::unique_lock<std::mutex> interpolatedLock(ext.sharedResources->interpolatedMutex);
+--- a/src/hle/rt64_present_queue.h
++++ b/src/hle/rt64_present_queue.h
+@@ -81,6 +81,9 @@ namespace RT64 {
+         Timestamp pacingWaited;
+         bool uncapped = false;
+         Timestamp presentSlot;
++        // waitForOriginalSlot()'s window: the frames in it, and the shortest any of them waited for its slot.
++        uint32_t originalSlotCount = 0;
++        std::chrono::nanoseconds originalSlotSpare = {};
+ 
+         // present-stats (?present-stats): when each present was queued, and where the present thread's time went in the
+         // game frames since it last waited for one or dropped one, which it prints at each one it drops (threadLoop()).
+@@ -114,6 +117,7 @@ namespace RT64 {
+         void setup(const External &ext);
+         void threadPresent(const Present &present, bool &swapChainValid);
+         void skipInterpolation();
++        void waitForOriginalSlot(uint32_t originalRate);
+         void pace(bool presentDropped);
+         void resetBusyFrames();
+         void reportDroppedPresent(int droppedCursor, int nextCursor);
