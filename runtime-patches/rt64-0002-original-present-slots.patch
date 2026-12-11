@@ -48,7 +48,7 @@
  #           endif
  
                  if (presentWaitEnabled) {
-@@ -599,6 +619,106 @@ namespace RT64 {
+@@ -599,6 +619,111 @@ namespace RT64 {
  #   endif
      }
  
@@ -95,22 +95,27 @@
 +    // before could reach a refresh sooner or later too. Excitebike 64, 30 frames a second at 120 Hz and 4K, showed 27-155
 +    // frames of a race's first 25 s for 5 refreshes, each beside one shown for 3, where each should get 4.
 +    // So each present waits for its slot, a game frame after the last one's. The slots run behind the frames by a margin,
-+    // and a frame drawn after its slot moves them to the margin after itself. A frame long before its slot does too: the
-+    // one before was held up, or the game's rate isn't the one it reports. Where the compositor says when the display
++    // and a frame drawn after its slot moves them to the margin after itself. Where the compositor says when the display
 +    // refreshes, each slot is then moved to the middle of a refresh, never before its frame is drawn: a present half a
 +    // refresh from either edge makes the same refresh whatever the few ms its wake and the present itself take, and a
-+    // slot moved after a late frame stays a whole number of refreshes from the ones before. Once every frame of the last
-+    // OriginalSlotWindow has waited longer than MaxSpare (on the refreshes, a refresh more), the slots move earlier (on
-+    // the refreshes, by whole ones), so a slow frame's delay isn't kept.
++    // slot moved after a late frame stays a whole number of refreshes from the ones before.
++    // Drawing a frame takes longer now and then (in Excitebike's race at 4K, about one frame in a hundred was drawn
++    // 10-15 ms after the others' pace, now and then 35), so the slots stay where a late frame moved them, and the frames
++    // after it wait that much longer: moved back at the next frame, as they were, each late frame was a refresh too long
++    // beside one a refresh too short, and the next one late again. Only a frame more than LongSpare before its slot
++    // moves them back at once (the game's rate isn't the one it reports), and once every frame of the last
++    // OriginalSlotWindow (2 s at 30) has waited longer than MaxSpare (on the refreshes, a refresh more), they move
++    // earlier (on the refreshes, by whole ones), so a slow stretch's delay isn't kept.
 +    void PresentQueue::waitForOriginalSlot(uint32_t originalRate, uint32_t swapChainRate) {
 +        using namespace std::chrono_literals;
 +        constexpr std::chrono::nanoseconds Margin = 2ms;
 +        constexpr std::chrono::nanoseconds MaxSpare = 4ms;
 +        constexpr uint32_t OriginalSlotWindow = 60;
 +        const std::chrono::nanoseconds period(1'000'000'000 / originalRate);
++        const std::chrono::nanoseconds LongSpare = period * 3 / 4;
 +        const Timestamp drawn = Timer::current();
 +        const std::chrono::nanoseconds spare = std::chrono::duration_cast<std::chrono::nanoseconds>((presentSlot + period) - drawn);
-+        if ((presentSlot == Timestamp()) || (spare <= 0ns) || (spare > (period * 2 / 5))) {
++        if ((presentSlot == Timestamp()) || (spare <= 0ns) || (spare > LongSpare)) {
 +            presentSlot = drawn + Margin;
 +            originalSlotCount = 0;
 +        }
