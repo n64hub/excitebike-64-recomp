@@ -1,0 +1,1 @@
+- **Steadier motion at Refresh Rate Original:** on a 120 Hz (or faster) screen, many of the game's 30 frames a second stayed on screen a refresh too long beside one a refresh too short, a stutter in an otherwise smooth race. Each frame now gets the same time on screen, apart from the odd one the game itself draws late (#112)
