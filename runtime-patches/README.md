@@ -9,4 +9,6 @@ per submodule, `<submodule>-<n>-<what>.patch`, numbered after that submodule's h
   window is 4:3 as the window is, not 2.13:1.
 - `rt64-0002-original-present-slots.patch`: at Refresh Rate Original each present waits for a slot a game frame after the
   last one's (`PresentQueue::waitForOriginalSlot()`), not only for its frame to be drawn, so a frame drawn a few ms
-  sooner or later than the one before stays on the screen as long (#112: 42 ms beside 25 at 120 Hz, each 33 now).
+  sooner or later than the one before stays on the screen as long. On Windows each slot sits in the middle of a
+  refresh as DWM times them, and a frame drawn late moves the slots after it rather than being followed by a short one
+  (#112, at 120 Hz: 33-103 frames of a race's first 25 s held 42 ms beside 25, 5-12 now).
